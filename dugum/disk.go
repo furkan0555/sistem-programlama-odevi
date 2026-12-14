@@ -40,24 +40,75 @@ package dugum
 // hash/crc32, sync. Hazır veritabanı kütüphanesi kullanılamaz.
 
 import (
+	"os"
+	"path/filepath"
 	"vektordeposu/vektor" // Sonuc
+)
+
+const (
+	textFile   = "metin.dat"
+	vectorFile = "vektor.dat"
 )
 
 type DiskDepo struct {
 	klasor string
-	// TODO: açık dosyalar, id → ofset haritası, mmap edilmiş bölge, kilitler...
+
+	metBoy int64 // metin.dat boyu
+	vekBoy int64 // vektor.dat boyu
+
+	metinF *os.File // metin.dat açık dosya -> mf den gelecek
+	vekF   *os.File // vektor.dat açık dosya -> vf den gelecek
 }
 
 // AcDiskDepo, klasördeki dosyaları açmakta (yoksa oluşturmakta), kurtarma
 // adımlarını uygulamakta ve depoyu kullanıma hazırlamaktadır.
 func AcDiskDepo(klasor string) (*DiskDepo, error) {
-	// TODO
-	return nil, ErrYapilmadi
+	if err := os.MkdirAll(klasor, 0o755); err != nil {
+		return nil, err
+	}
+	metinYol := filepath.Join(klasor, textFile)
+	vektorYol := filepath.Join(klasor, vectorFile)
+	bayrak := os.O_RDWR | os.O_CREATE | os.O_APPEND
+
+	mf, err := os.OpenFile(metinYol, bayrak, 0o644) // çalıştılabilir bir program değilse çalışma yetkisi vermez
+	if err != nil {
+		return nil, err
+	}
+
+	vf, err := os.OpenFile(vektorYol, bayrak, 0o644)
+	if err != nil {
+		mf.Close() // burda mf kapanmasının sebebi zaten vf açılamadı, açılan mf de kapanıyor
+		return nil, err
+	}
+
+	mst, err := mf.Stat()
+	if err != nil {
+		mf.Close()
+		vf.Close()
+		return nil, err
+	}
+
+	vst, err := vf.Stat()
+	if err != nil {
+		mf.Close()
+		vf.Close()
+		return nil, err
+	}
+
+	return &DiskDepo{
+		klasor: klasor,
+		metinF: mf,
+		vekF:   vf,
+		metBoy: mst.Size(),
+		vekBoy: vst.Size(),
+	}, nil
+
 }
 
 func (d *DiskDepo) Kaydet(id uint64, metin string, v []byte) error {
 	// TODO
 	return ErrYapilmadi
+
 }
 
 func (d *DiskDepo) Getir(id uint64) (string, bool, error) {
