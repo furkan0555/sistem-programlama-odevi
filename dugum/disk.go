@@ -40,8 +40,12 @@ package dugum
 // hash/crc32, sync. Hazır veritabanı kütüphanesi kullanılamaz.
 
 import (
+	"encoding/binary"
+	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
+	"sync"
 	"vektordeposu/vektor" // Sonuc
 )
 
@@ -53,11 +57,15 @@ const (
 type DiskDepo struct {
 	klasor string
 
+	mu sync.Mutex // aynı anda tek kaydet çalışması için
+
 	metBoy int64 // metin.dat boyu
 	vekBoy int64 // vektor.dat boyu
 
 	metinF *os.File // metin.dat açık dosya -> mf den gelecek
 	vekF   *os.File // vektor.dat açık dosya -> vf den gelecek
+
+	ofset map[uint64]int64 // id-> kayın metin.dat taki başlangıç ofseti
 }
 
 // AcDiskDepo, klasördeki dosyaları açmakta (yoksa oluşturmakta), kurtarma
@@ -101,14 +109,57 @@ func AcDiskDepo(klasor string) (*DiskDepo, error) {
 		vekF:   vf,
 		metBoy: mst.Size(),
 		vekBoy: vst.Size(),
+		ofset:  make(map[uint64]int64),
 	}, nil
 
 }
 
 func (d *DiskDepo) Kaydet(id uint64, metin string, v []byte) error {
-	// TODO
-	return ErrYapilmadi
 
+	if len(v) != 1536 {
+		return fmt.Errorf("beklenen boyut 1536, gelen: %d", len(v)) // bayt doğru sayıda değilse hata vermesi için
+	}
+
+	vek_kayit := make([]byte, 1544)
+	binary.LittleEndian.PutUint64(vek_kayit, id) // id yi ilk 8 bayta koyduk
+	copy(vek_kayit[8:], v)                       // burda : kullanmamızın sebebi istenen byte dan sonrasını göstermek
+
+	met_byte := len(metin)
+	met_kayit := make([]byte, 16+met_byte) // 16 + met_byte
+	crc := crc32.ChecksumIEEE([]byte(metin))
+	binary.LittleEndian.PutUint64(met_kayit[0:], id)               // 0-7 arası id
+	binary.LittleEndian.PutUint32(met_kayit[8:], uint32(met_byte)) // uint32 çünkü 4 bayt
+	binary.LittleEndian.PutUint32(met_kayit[12:], crc)             // crc zaten 4 bayt dönüşüme gerek yok
+	copy(met_kayit[16:], metin)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if _, var_ := d.ofset[id]; var_ {
+		return nil
+	}
+
+	if _, err := d.metinF.Write(met_kayit); err != nil {
+		return err
+	}
+
+	if err := d.metinF.Sync(); err != nil {
+		return err
+	}
+
+	if _, err := d.vekF.Write(vek_kayit); err != nil {
+		return err
+	}
+
+	if err := d.vekF.Sync(); err != nil {
+		return err
+	}
+
+	d.ofset[id] = d.metBoy
+	d.metBoy += int64(len(met_kayit)) // başarılı kayıttan sonra güncelleme
+	d.vekBoy += int64(len(vek_kayit))
+
+	return nil
 }
 
 func (d *DiskDepo) Getir(id uint64) (string, bool, error) {
