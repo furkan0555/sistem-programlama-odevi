@@ -186,7 +186,7 @@ func (d *DiskDepo) Getir(id uint64) (string, bool, error) {
 	}
 
 	if crc32.ChecksumIEEE(slice) != crc {
-		return "", false, fmt.Errorf("hata")
+		return "", false, fmt.Errorf("metin.dat: id %d için CRC uyuşmuyor (kayıt bozuk)", id)
 	}
 
 	return string(slice), true, nil
