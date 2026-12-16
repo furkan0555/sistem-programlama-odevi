@@ -163,8 +163,33 @@ func (d *DiskDepo) Kaydet(id uint64, metin string, v []byte) error {
 }
 
 func (d *DiskDepo) Getir(id uint64) (string, bool, error) {
-	// TODO: id → ofset haritasından metin.dat'taki yeri bulunuz (pread kullanılabilir).
-	return "", false, ErrYapilmadi
+	d.mu.Lock()
+	o, var_ := d.ofset[id]
+	d.mu.Unlock()
+	if !var_ {
+		return "", false, nil
+	}
+
+	bas := make([]byte, 16)
+	_, err := d.metinF.ReadAt(bas, o)
+	if err != nil {
+		return "", false, err
+	}
+
+	uzunluk := binary.LittleEndian.Uint32(bas[8:])
+	crc := binary.LittleEndian.Uint32(bas[12:])
+
+	slice := make([]byte, uzunluk)
+	_, err = d.metinF.ReadAt(slice, o+16)
+	if err != nil {
+		return "", false, err
+	}
+
+	if crc32.ChecksumIEEE(slice) != crc {
+		return "", false, fmt.Errorf("hata")
+	}
+
+	return string(slice), true, nil
 }
 
 func (d *DiskDepo) Ara(sorgu []float32, k int) ([]vektor.Sonuc, error) {
@@ -173,11 +198,15 @@ func (d *DiskDepo) Ara(sorgu []float32, k int) ([]vektor.Sonuc, error) {
 }
 
 func (d *DiskDepo) Sayi() int {
-	// TODO
-	return 0
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.ofset)
 }
 
 func (d *DiskDepo) Kapat() error {
 	// TODO: munmap, close
+
+	d.metinF.Close()
+	d.vekF.Close()
 	return nil
 }
